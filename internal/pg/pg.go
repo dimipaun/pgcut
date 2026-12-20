@@ -65,8 +65,9 @@ func (s *Server) Scratch(ctx context.Context) (string, func(), error) {
 	return name, drop, nil
 }
 
-// env carries the connection settings to psql and pg_dump without putting the password on a command line.
-func (s *Server) env(db string) []string {
+// Env carries the connection settings to psql, pg_dump or any child process without putting the password
+// on a command line.
+func (s *Server) Env(db string) []string {
 	env := append(os.Environ(),
 		"PGHOST="+s.cfg.Host,
 		"PGPORT="+strconv.Itoa(int(s.cfg.Port)),
@@ -81,7 +82,7 @@ func (s *Server) env(db string) []string {
 
 func (s *Server) run(ctx context.Context, db, name string, stdin string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = s.env(db)
+	cmd.Env = s.Env(db)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -89,6 +90,11 @@ func (s *Server) run(ctx context.Context, db, name string, stdin string, args ..
 		return "", fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(errOut.String()))
 	}
 	return out.String(), nil
+}
+
+// JDBCURL is a JDBC URL for the named database, without credentials (they are in Env).
+func (s *Server) JDBCURL(db string) string {
+	return fmt.Sprintf("jdbc:postgresql://%s:%d/%s", s.cfg.Host, s.cfg.Port, db)
 }
 
 // Exec runs SQL with psql, stopping at the first error. With oneTx the whole script is one
