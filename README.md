@@ -16,8 +16,12 @@ several releases behind — to the version it was built for, in one transaction.
 
 Needs `psql` and `pg_dump` on PATH and a server where pgcut may create scratch databases.
 
+Each [release](https://github.com/dimipaun/pgcut/releases) carries static binaries for Linux and macOS
+(amd64, arm64) and their `SHA256SUMS`; or build it with `go install github.com/dimipaun/pgcut/cmd/pgcut@latest`.
+
 ```sh
-go install github.com/dimipaun/pgcut/cmd/pgcut@latest
+v=v0.2.1 os=$(uname -s | tr A-Z a-z) arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLo pgcut "https://github.com/dimipaun/pgcut/releases/download/$v/pgcut-$os-$arch" && chmod +x pgcut
 cd db                         # or pass -dir db; -dsn or the PG* environment names the server
 pgcut init                    # schema.pgsql.sql and full/ at 0.0.0
 $EDITOR schema.pgsql.sql
