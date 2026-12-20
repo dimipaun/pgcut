@@ -285,11 +285,11 @@ func replayDiff(ctx context.Context, srv *pg.Server, r *repo.Repo, d repo.Diff) 
 	}
 	defer dropWant()
 
-	gotDump, err := srv.Dump(ctx, got)
+	gotDump, err := canonicalDump(ctx, srv, got)
 	if err != nil {
 		return err
 	}
-	wantDump, err := srv.Dump(ctx, want)
+	wantDump, err := canonicalDump(ctx, srv, want)
 	if err != nil {
 		return err
 	}
@@ -306,6 +306,22 @@ func replayDiff(ctx context.Context, srv *pg.Server, r *repo.Repo, d repo.Diff) 
 		fmt.Fprintf(&b, "\n  unexpected: %s", firstLine(e))
 	}
 	return errors.New(b.String())
+}
+
+// canonicalDump dumps a database, loads the dump into a scratch database and dumps that. Postgres does not
+// deparse every expression to text that deparses back the same way (an IN list in a CHECK, for one), so two
+// equal schemas built from differently written SQL can dump differently; after one round trip they do not.
+func canonicalDump(ctx context.Context, srv *pg.Server, db string) (string, error) {
+	first, err := srv.Dump(ctx, db)
+	if err != nil {
+		return "", err
+	}
+	again, drop, err := build(ctx, srv, first)
+	if err != nil {
+		return "", fmt.Errorf("reloading the dump: %w", err)
+	}
+	defer drop()
+	return srv.Dump(ctx, again)
 }
 
 func firstLine(s string) string {

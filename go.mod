@@ -3,8 +3,8 @@ module github.com/dimipaun/pgcut
 go 1.25.5
 
 require (
+	github.com/dimipaun/pg-schema-diff v1.0.11-pgcut.1
 	github.com/jackc/pgx/v4 v4.18.2
-	github.com/stripe/pg-schema-diff v1.0.10
 )
 
 require (

@@ -10,7 +10,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/stripe/pg-schema-diff/pkg/diff"
+	"github.com/dimipaun/pg-schema-diff/pkg/diff"
 )
 
 type Hazard struct {
