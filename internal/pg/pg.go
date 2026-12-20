@@ -93,8 +93,21 @@ func (s *Server) run(ctx context.Context, db, name string, stdin string, args ..
 }
 
 // JDBCURL is a JDBC URL for the named database, without credentials (they are in Env).
+// A Unix socket (pgx's host is then the socket directory, its default when PGHOST is unset)
+// becomes localhost: pgjdbc cannot open a Unix socket without an extra library, so Java
+// clients reach the same server over TCP, which must therefore listen on localhost.
 func (s *Server) JDBCURL(db string) string {
-	return fmt.Sprintf("jdbc:postgresql://%s:%d/%s", s.cfg.Host, s.cfg.Port, db)
+	return jdbcURL(s.cfg.Host, s.cfg.Port, db)
+}
+
+func jdbcURL(host string, port uint16, db string) string {
+	switch {
+	case strings.HasPrefix(host, "/"):
+		host = "localhost"
+	case strings.Contains(host, ":"):
+		host = "[" + host + "]" // IPv6 literal
+	}
+	return fmt.Sprintf("jdbc:postgresql://%s:%d/%s", host, port, db)
 }
 
 // Exec runs SQL with psql, stopping at the first error. With oneTx the whole script is one
