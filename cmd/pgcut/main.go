@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"strings"
 
 	"github.com/dimipaun/pgcut/internal/engine"
@@ -34,6 +35,7 @@ Cutting releases:
 Working with a database:
   try           apply a diff to -db inside a transaction and roll it back
   upgrade       bring -db to the declared version, the way the runtime does at startup
+  version       print pgcut's version
   scratch       create a scratch database at the declared schema; with -- CMD ARGS, run the
                 command against it (PGDATABASE, PGCUT_SCRATCH_DB and PGCUT_SCRATCH_JDBC_URL set)
                 and drop it afterwards; without, wait for Ctrl-C
@@ -48,7 +50,24 @@ Flags:
   -dry-run         collapse: only list what would be deleted
 `
 
+// version is set by release builds (-ldflags "-X main.buildVersion=v1.2.3"); go install reports the module version.
+var buildVersion = ""
+
+func pgcutVersion() string {
+	if buildVersion != "" {
+		return buildVersion
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(devel)"
+}
+
 func main() {
+	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println("pgcut", pgcutVersion())
+		return
+	}
 	if len(os.Args) < 2 || os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
 		fmt.Print(usage)
 		return

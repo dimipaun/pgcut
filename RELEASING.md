@@ -21,7 +21,8 @@ run by the owner; no agent touches the portal, the GPG key, the secrets or the t
 `git tag v0.1.0 && git push origin v0.1.0`, on a commit already in `main` (the workflow refuses
 anything else). Approve the `release` environment. The `publish` job builds, sets the version
 from the tag and runs `publishToMavenCentral`, which uploads a signed bundle without releasing it;
-the `release` job creates the GitHub release.
+the `release` job builds the CLI binaries (linux and darwin, amd64 and arm64, with `SHA256SUMS`) and
+creates the GitHub release with them.
 
 Then open Deployments at https://central.sonatype.com, wait for validation, check it holds
 `pgcut-runtime` at the right version, signed, and click Publish. If something is wrong, drop the
