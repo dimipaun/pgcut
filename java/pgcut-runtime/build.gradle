@@ -1,0 +1,40 @@
+plugins {
+    id 'java-library'
+}
+
+group = 'io.github.dimipaun'
+version = '0.1.0-SNAPSHOT'
+
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    // No runtime dependencies: only java.sql. The driver is the application's.
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.junit.jupiter:junit-jupiter-params'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'org.postgresql:postgresql:42.7.5'
+}
+
+test {
+    useJUnitPlatform()
+    // Shared fixtures live at the repository root.
+    systemProperty 'pgcut.testdata', file('../../testdata').absolutePath
+    environment 'PGCUT_TEST_JDBC_URL', System.getenv('PGCUT_TEST_JDBC_URL') ?: ''
+    testLogging { events 'failed', 'skipped'; exceptionFormat 'full' }
+}
+
+javadoc {
+    // Short APIs read better without @param boilerplate on every obvious argument.
+    options.addStringOption('Xdoclint:all,-missing', '-quiet')
+}

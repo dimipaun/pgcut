@@ -1,0 +1,5 @@
+CREATE TABLE a (id int)
+-- pgcut:next
+CREATE TABLE b (id int)
+-- pgcut:next
+DROP TABLE c

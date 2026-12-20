@@ -13,6 +13,7 @@ import (
 	"github.com/dimipaun/pgcut/internal/engine"
 	"github.com/dimipaun/pgcut/internal/pg"
 	"github.com/dimipaun/pgcut/internal/repo"
+	"github.com/dimipaun/pgcut/internal/sqlsplit"
 )
 
 const usage = `pgcut - declarative schema releases for PostgreSQL
@@ -180,7 +181,7 @@ func build(ctx context.Context, srv *pg.Server, sqlText string) (string, func(),
 }
 
 // Statements PostgreSQL refuses inside a transaction block; they belong after the after-commit marker.
-var nonTx = regexp.MustCompile(`(?im)^\s*(create|drop)\s+(unique\s+)?index\s+concurrently|^\s*reindex\b[^;]*\bconcurrently|^\s*vacuum\b|^\s*(create|drop)\s+database\b|^\s*alter\s+system\b`)
+var nonTx = regexp.MustCompile(`(?is)^((create|drop)\s+(unique\s+)?index\s+concurrently|reindex\b.*\bconcurrently|vacuum\b|(create|drop)\s+database\b|alter\s+system\b)`)
 
 func validate(ctx context.Context, dir, dsn, replay string) error {
 	r, err := repo.Load(dir)
@@ -198,9 +199,13 @@ func validate(ctx context.Context, dir, dsn, replay string) error {
 		for _, h := range repo.UnresolvedHazards(string(body)) {
 			problems = append(problems, fmt.Errorf("%s: unresolved %s", name, h))
 		}
-		if sec, err := repo.SplitAfterCommit(string(body)); err == nil && nonTx.MatchString(sec.Main) {
-			problems = append(problems, fmt.Errorf("%s: %q cannot run in a transaction; move it after %q",
-				name, strings.TrimSpace(nonTx.FindString(sec.Main)), repo.AfterCommitMarker))
+		if sec, err := repo.SplitAfterCommit(string(body)); err == nil {
+			for _, stmt := range sqlsplit.Split(sec.Main) {
+				if nonTx.MatchString(stmt) {
+					problems = append(problems, fmt.Errorf("%s: %q cannot run in a transaction; move it after %q",
+						name, firstLine(stmt), repo.AfterCommitMarker))
+				}
+			}
 		}
 	}
 	if len(problems) > 0 {
