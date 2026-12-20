@@ -125,10 +125,30 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_created ON orders (created_at
 
 ## 7. What the CLI guarantees
 
+A full snapshot is a byte-for-byte copy of `schema.pgsql.sql` at the time of the
+release.
+
+`pgcut create-diff` generates the diff with a diff engine. No engine knows every
+PostgreSQL object, so the diff is a proposal that a person reviews. A statement the
+engine flags as losing data or being incorrect (for example, a column rename comes
+out as a drop plus an add) is preceded by a line
+
+```sql
+-- pgcut:hazard DELETES_DATA: Deletes all values in the column
+```
+
+The reviewer fixes the SQL if needed and deletes the line.
+
 `pgcut validate` fails when:
 
-- the diff chain has a gap, a duplicate or a reversed range;
-- replaying the snapshots and diffs does not reproduce `schema.pgsql.sql`;
+- the layout is wrong: a missing or wrong marker, a gap, a duplicate or a reversed
+  range in the diff chain, a missing snapshot, or `schema.pgsql.sql` differing from
+  the snapshot of its own version;
+- a diff still has a `-- pgcut:hazard` line;
 - a main part contains a statement PostgreSQL refuses inside a transaction;
-- a diff has more than one after-commit marker, or a non-idempotent after-commit
-  statement.
+- a diff has more than one after-commit marker;
+- replaying a diff does not reproduce its to-snapshot. The replay loads the
+  from-snapshot into a scratch database, applies the main part in one transaction
+  and the after-commit part statement by statement, and compares `pg_dump --schema-only`
+  of the result with that of the to-snapshot. Column order and comments are ignored.
+  This check catches whatever the diff engine missed.
