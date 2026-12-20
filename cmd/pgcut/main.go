@@ -20,21 +20,32 @@ const usage = `pgcut - declarative schema releases for PostgreSQL
 
 Usage: pgcut <command> [flags]
 
-Commands:
+Cutting releases:
+  init          start a schema directory at version 0.0.0
   info          show the declared and the last released version
-  create-diff   write the full snapshot of the declared version and the diff to it
-                from the last release; flagged statements are marked for review
-  validate      check the release history: layout, markers, chain, unresolved
-                hazards, and (with a database) that diffs replay to their snapshot
+  bump          move the declared version to the next one (refuses if it is not released yet)
+  create-diff   write the full snapshot of the declared version and the diff to it from the
+                last release; flagged statements are marked for review
+  release       bump if needed, create-diff, then replay the new diff (stops at flagged statements)
+  validate      check the release history: layout, markers, chain, unresolved hazards, and
+                that diffs replay to their snapshot
+  collapse      delete the history below -baseline, which becomes the minimum supported version
 
-Flags (all commands):
-  -dir DIR      schema directory holding schema.pgsql.sql (default ".")
-  -dsn DSN      PostgreSQL server for scratch databases (default: PG* environment)
+Working with a database:
+  try           apply a diff to -db inside a transaction and roll it back
+  upgrade       bring -db to the declared version, the way the runtime does at startup
+  scratch       create a scratch database at the declared schema; with -- CMD ARGS, run the
+                command against it (PGDATABASE, PGCUT_SCRATCH_DB and PGCUT_SCRATCH_JDBC_URL set)
+                and drop it afterwards; without, wait for Ctrl-C
 
-Flags (validate):
-  -replay WHAT  which diffs to replay: last, all or none (default "last")
-
-Planned: release, try-diff, apply-diff, collapse, scratch.
+Flags:
+  -dir DIR         schema directory holding schema.pgsql.sql (default ".")
+  -dsn DSN         PostgreSQL server (default: PG* environment)
+  -db NAME         database to work on (try, upgrade)
+  -diff FILE       diff to try (default: the latest)
+  -replay WHAT     validate: which diffs to replay, last, all or none (default "last")
+  -baseline VER    collapse: the oldest release to keep
+  -dry-run         collapse: only list what would be deleted
 `
 
 func main() {
@@ -47,6 +58,10 @@ func main() {
 	dir := fs.String("dir", ".", "")
 	dsn := fs.String("dsn", "", "")
 	replay := fs.String("replay", "last", "")
+	dbName := fs.String("db", "", "")
+	diffFile := fs.String("diff", "", "")
+	baseline := fs.String("baseline", "", "")
+	dryRun := fs.Bool("dry-run", false, "")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	_ = fs.Parse(os.Args[2:])
 
@@ -55,10 +70,26 @@ func main() {
 	switch cmd {
 	case "info":
 		err = info(*dir)
+	case "init":
+		if err = repo.Init(*dir); err == nil {
+			fmt.Println("Declared version: 0.0.0")
+		}
+	case "bump":
+		err = bump(*dir)
 	case "create-diff":
-		err = createDiff(ctx, *dir, *dsn)
+		_, err = createDiff(ctx, *dir, *dsn)
+	case "release":
+		err = release(ctx, *dir, *dsn)
 	case "validate":
 		err = validate(ctx, *dir, *dsn, *replay)
+	case "collapse":
+		err = collapse(*dir, *baseline, *dryRun)
+	case "try":
+		err = try(ctx, *dir, *dsn, *dbName, *diffFile)
+	case "upgrade":
+		err = upgrade(ctx, *dir, *dsn, *dbName)
+	case "scratch":
+		err = scratch(ctx, *dir, *dsn, fs.Args())
 	default:
 		err = fmt.Errorf("unknown command %q (see pgcut help)", cmd)
 	}
@@ -86,35 +117,35 @@ func info(dir string) error {
 // written as plain comments: every index build has one.
 var blocking = map[string]bool{"DELETES_DATA": true, "CORRECTNESS": true}
 
-func createDiff(ctx context.Context, dir, dsn string) error {
+func createDiff(ctx context.Context, dir, dsn string) (int, error) {
 	r, err := repo.Load(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	rel, ok := r.Released()
 	if !ok {
-		return errors.New("no earlier full snapshot to diff from")
+		return 0, errors.New("no earlier full snapshot to diff from")
 	}
 	srv, err := pg.Connect(dsn)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	schema, err := os.ReadFile(r.SchemaPath())
 	if err != nil {
-		return err
+		return 0, err
 	}
 	fromSQL, err := os.ReadFile(rel.Path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	fromDB, dropFrom, err := build(ctx, srv, string(fromSQL))
 	if err != nil {
-		return fmt.Errorf("loading %s: %w", rel.Path, err)
+		return 0, fmt.Errorf("loading %s: %w", rel.Path, err)
 	}
 	defer dropFrom()
 	toDB, dropTo, err := build(ctx, srv, string(schema))
 	if err != nil {
-		return fmt.Errorf("loading %s: %w", r.SchemaPath(), err)
+		return 0, fmt.Errorf("loading %s: %w", r.SchemaPath(), err)
 	}
 	defer dropTo()
 
@@ -123,7 +154,7 @@ func createDiff(ctx context.Context, dir, dsn string) error {
 	defer to.Close()
 	stmts, err := engine.Diff(ctx, from, to)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	var b strings.Builder
@@ -146,13 +177,13 @@ func createDiff(ctx context.Context, dir, dsn string) error {
 	diffPath := r.DiffPath(rel.Version, r.Declared)
 	fullPath := r.FullPath(r.Declared)
 	if err := os.MkdirAll(dir+"/"+repo.DiffDir, 0o755); err != nil {
-		return err
+		return 0, err
 	}
 	if err := os.WriteFile(diffPath, []byte(b.String()), 0o644); err != nil {
-		return err
+		return 0, err
 	}
 	if err := os.WriteFile(fullPath, schema, 0o644); err != nil {
-		return err
+		return 0, err
 	}
 	fmt.Println("Released version:", rel.Version)
 	fmt.Println("Declared version:", r.Declared)
@@ -162,7 +193,7 @@ func createDiff(ctx context.Context, dir, dsn string) error {
 		fmt.Printf("\n%d statement(s) are marked %q: read them, fix the SQL if needed\n"+
 			"(a rename comes out as drop plus add), then delete the marker lines.\n", flagged, strings.TrimSpace(repo.HazardPrefix))
 	}
-	return nil
+	return flagged, nil
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

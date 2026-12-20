@@ -14,13 +14,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test ./...
       # pg_dump output only reloads into a server of the same major version.
       - name: postgres client matching the server
         run: |
           sudo apt-get install -y -q postgresql-client-17 \
             || { sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y && sudo apt-get install -y -q postgresql-client-17; }
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - run: go test ./...
+        env:
+          PGCUT_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres
       - name: validate the runtime fixture
         env:
           PGPASSWORD: postgres

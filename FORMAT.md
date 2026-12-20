@@ -133,7 +133,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_created ON orders (created_at
   which `IF NOT EXISTS` would then skip. Before running a `CREATE INDEX
   CONCURRENTLY`, the runtime MUST drop an existing index of that name whose
   `pg_index.indisvalid` is false.
-- **Collapsing.** Merging diffs keeps two groups: all main parts first, then one
+- **Merging.** A tool that merges several diffs into one keeps two groups: all main parts first, then one
   marker, then all after-commit parts, each group in chain order.
 
 ## 7. What the CLI guarantees
