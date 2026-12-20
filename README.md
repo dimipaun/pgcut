@@ -39,7 +39,9 @@ pgcut collapse -baseline 1.4.0  # drop releases older than 1.4.0
 `pgcut scratch -- CMD` loads `schema.pgsql.sql` into a throwaway database, runs the
 command with `PGDATABASE`, `PGCUT_SCRATCH_DB` and `PGCUT_SCRATCH_JDBC_URL` set, and
 drops the database afterwards. Generated code then matches the declared schema, not
-whatever a developer database happens to hold. For jOOQ's Gradle plugin:
+whatever a developer database happens to hold. When pgcut reaches the server over a Unix
+socket, the JDBC URL uses `localhost` instead (pgjdbc has no socket support of its own), so the
+server must also listen on TCP there. For jOOQ's Gradle plugin:
 
 ```groovy
 jdbc {
