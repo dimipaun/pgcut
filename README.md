@@ -68,6 +68,13 @@ dependencies beyond `java.sql`, targets Java 17 and logs through `System.Logger`
 Runtimes for other languages only need to implement [FORMAT.md](FORMAT.md) and pass
 the shared conformance fixtures.
 
+## Releasing
+
+Push a tag `vX.Y.Z`. The Go module is released by the tag; the `release` workflow
+publishes `pgcut-runtime` `X.Y.Z` to Maven Central (secrets `MAVEN_CENTRAL_USERNAME`,
+`MAVEN_CENTRAL_PASSWORD`, `SIGNING_KEY`, `SIGNING_KEY_PASSWORD`) and creates the
+GitHub release.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

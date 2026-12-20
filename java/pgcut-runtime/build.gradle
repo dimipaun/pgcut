@@ -1,14 +1,11 @@
 plugins {
     id 'java-library'
+    id 'com.vanniktech.maven.publish' version '0.37.0'
 }
 
 group = 'io.github.dimipaun'
-version = '0.1.0-SNAPSHOT'
-
-java {
-    withSourcesJar()
-    withJavadocJar()
-}
+// The release workflow sets PGCUT_VERSION from the tag (v0.1.0 -> 0.1.0).
+version = System.getenv('PGCUT_VERSION') ?: '0.1.0-SNAPSHOT'
 
 tasks.withType(JavaCompile).configureEach {
     options.release = 17
@@ -23,7 +20,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testImplementation 'org.junit.jupiter:junit-jupiter-params'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    testRuntimeOnly 'org.postgresql:postgresql:42.7.5'
+    testRuntimeOnly 'org.postgresql:postgresql:42.7.15'
 }
 
 test {
@@ -37,4 +34,32 @@ test {
 javadoc {
     // Short APIs read better without @param boilerplate on every obvious argument.
     options.addStringOption('Xdoclint:all,-missing', '-quiet')
+}
+
+mavenPublishing {
+    publishToMavenCentral(true)
+    signAllPublications()
+    pom {
+        name = 'pgcut-runtime'
+        description = 'Applies pgcut schema releases to a PostgreSQL database at application startup.'
+        url = 'https://github.com/dimipaun/pgcut'
+        licenses {
+            license {
+                name = 'MIT License'
+                url = 'https://opensource.org/licenses/MIT'
+            }
+        }
+        developers {
+            developer {
+                id = 'dimipaun'
+                name = 'Dimi Paun'
+                url = 'https://github.com/dimipaun'
+            }
+        }
+        scm {
+            url = 'https://github.com/dimipaun/pgcut'
+            connection = 'scm:git:https://github.com/dimipaun/pgcut.git'
+            developerConnection = 'scm:git:ssh://git@github.com/dimipaun/pgcut.git'
+        }
+    }
 }
