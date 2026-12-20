@@ -1,0 +1,2 @@
+rootProject.name = 'pgcut-java'
+include 'pgcut-runtime'

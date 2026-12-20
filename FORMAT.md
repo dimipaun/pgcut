@@ -65,9 +65,11 @@ A database MUST NOT contain more than one marker table.
 
 A runtime, given the required version `R` (read from `schema.pgsql.sql`):
 
-1. Opens a connection with autocommit off and takes the session advisory lock
-   `pg_advisory_lock(423746393673)`. The key is fixed so every runtime and the CLI
-   exclude each other.
+1. Takes the session advisory lock `423746393673`. The key is fixed so every
+   runtime and the CLI exclude each other. A runtime MUST wait for it by polling
+   `pg_try_advisory_lock`, never by blocking in `pg_advisory_lock`: a blocked call
+   is an open transaction, and the holder's `CREATE INDEX CONCURRENTLY` (section 6)
+   waits for every open transaction to end.
 2. Reads the current version `C` from the marker table.
 3. If the database has no tables at all:
    - if `full/schema-R` exists, applies it, and is done;
@@ -83,10 +85,7 @@ A runtime, given the required version `R` (read from `schema.pgsql.sql`):
 Because the upgrade is one transaction, a diff MUST NOT contain a statement that
 PostgreSQL refuses inside a transaction block — except in the after-commit section.
 
-## 6. The after-commit section (draft)
-
-> Not yet implemented. This section is the agreed design; details may change
-> before format version 1 is final.
+## 6. The after-commit section
 
 Some statements cannot run inside a transaction: `CREATE INDEX CONCURRENTLY`,
 `DROP INDEX CONCURRENTLY`, `REINDEX ... CONCURRENTLY`, `VACUUM`. A diff can carry
@@ -109,13 +108,27 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_created ON orders (created_at
   one transaction; then that diff's after-commit statements run; then the next
   segment starts. A later diff can therefore rely on an object an earlier diff
   created after commit.
-- **Execution.** After-commit statements run one at a time, with autocommit on.
+- **Execution.** After-commit statements run one at a time, with autocommit on,
+  split as section 8 describes.
   They MUST NOT be sent as one multi-statement string: PostgreSQL wraps that in an
   implicit transaction.
 - **Crash safety.** In the same transaction as a diff's main part, the runtime
-  records the diff's after-commit part as pending in `pgcut_after_commit`. It marks
-  it done once every statement has succeeded. At startup, pending entries run before
-  anything else.
+  records the diff's after-commit statements as pending in the table
+  `pgcut.after_commit` (it creates the `pgcut` schema and the table when it first
+  needs them):
+
+  ```sql
+  CREATE TABLE pgcut.after_commit (
+      diff        text PRIMARY KEY,         -- '<from> -> <to>'
+      statements  text NOT NULL,            -- the after-commit part, as written
+      recorded_at timestamptz NOT NULL DEFAULT now(),
+      done_at     timestamptz               -- null while pending
+  );
+  ```
+
+  It sets `done_at` once every statement has succeeded. At startup, under the lock,
+  pending entries run before anything else, from the stored text: the diff file may
+  be gone by then.
 - **Invalid indexes.** A failed concurrent index build leaves an `INVALID` index,
   which `IF NOT EXISTS` would then skip. Before running a `CREATE INDEX
   CONCURRENTLY`, the runtime MUST drop an existing index of that name whose
@@ -152,3 +165,17 @@ The reviewer fixes the SQL if needed and deletes the line.
   and the after-commit part statement by statement, and compares `pg_dump --schema-only`
   of the result with that of the to-snapshot. Column order and comments are ignored.
   This check catches whatever the diff engine missed.
+
+## 8. Splitting statements
+
+Where a runtime must run statements one at a time (the after-commit part), it splits
+the text at `;` outside of:
+
+- single-quoted strings (`''` inside is a quote; in `E'...'` a backslash escapes the
+  next character), and double-quoted identifiers (`""` inside is a quote);
+- dollar-quoted strings, `$$...$$` or `$tag$...$tag$` (`$1` is a parameter, not a tag);
+- `--` line comments and `/* */` block comments, which nest;
+- the body of `BEGIN ATOMIC ... END`, where `CASE ... END` nests.
+
+Each statement is trimmed and loses its `;`. Text that holds only comments and
+whitespace is not a statement. `testdata/split` holds cases every runtime MUST pass.
