@@ -106,10 +106,7 @@ public final class PgCut {
     public Result apply(Connection conn) throws SQLException, IOException {
         boolean autoCommit = conn.getAutoCommit();
         conn.setAutoCommit(true);
-        try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_lock(?)")) {
-            lock.setLong(1, LOCK_KEY);
-            lock.execute();
-        }
+        lock(conn);
         try {
             return applyLocked(conn);
         } finally {
@@ -120,6 +117,37 @@ public final class PgCut {
                 log.log(Level.WARNING, "could not release the pgcut advisory lock", e);
             }
             conn.setAutoCommit(autoCommit);
+        }
+    }
+
+    /**
+     * Polls for the lock instead of blocking in pg_advisory_lock: a blocked call is an open transaction, and the
+     * holder's CREATE INDEX CONCURRENTLY waits for every open transaction to end, so the two would deadlock.
+     */
+    private static void lock(Connection conn) throws SQLException {
+        long sleep = 50;
+        boolean logged = false;
+        while (true) {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT pg_try_advisory_lock(?)")) {
+                ps.setLong(1, LOCK_KEY);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    if (rs.getBoolean(1)) {
+                        return;
+                    }
+                }
+            }
+            if (!logged) {
+                log.log(Level.INFO, "waiting for another process to finish its schema upgrade");
+                logged = true;
+            }
+            try {
+                Thread.sleep(sleep);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SQLException("interrupted while waiting for the pgcut lock", e);
+            }
+            sleep = Math.min(sleep * 2, 1000);
         }
     }
 

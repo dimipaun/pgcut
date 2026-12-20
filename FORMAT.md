@@ -65,9 +65,11 @@ A database MUST NOT contain more than one marker table.
 
 A runtime, given the required version `R` (read from `schema.pgsql.sql`):
 
-1. Opens a connection with autocommit off and takes the session advisory lock
-   `pg_advisory_lock(423746393673)`. The key is fixed so every runtime and the CLI
-   exclude each other.
+1. Takes the session advisory lock `423746393673`. The key is fixed so every
+   runtime and the CLI exclude each other. A runtime MUST wait for it by polling
+   `pg_try_advisory_lock`, never by blocking in `pg_advisory_lock`: a blocked call
+   is an open transaction, and the holder's `CREATE INDEX CONCURRENTLY` (section 6)
+   waits for every open transaction to end.
 2. Reads the current version `C` from the marker table.
 3. If the database has no tables at all:
    - if `full/schema-R` exists, applies it, and is done;

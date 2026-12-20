@@ -17,7 +17,13 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,6 +114,33 @@ class PgCutTest {
         PgCut.fromDirectory(BASIC).apply(conn);
         assertEquals("t", query("SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_orders_created'::regclass"));
         assertEquals("0", query("SELECT count(*) FROM pgcut.after_commit WHERE done_at IS NULL"));
+        assertEquals("SCHEMA_VERSION__1_0_3", marker());
+    }
+
+    @Test
+    void serializesConcurrentStarts() throws Exception {
+        load(BASIC.resolve("full/schema-1.0.0.pgsql.sql"));
+        String url = ADMIN_URL.replaceFirst("/[^/?]*(\\?|$)", "/" + db + "$1");
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<PgCut.Result>> runs = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                runs.add(pool.submit(() -> {
+                    try (Connection c = DriverManager.getConnection(url)) {
+                        return PgCut.fromDirectory(BASIC).apply(c);
+                    }
+                }));
+            }
+            int upgraded = 0;
+            for (Future<PgCut.Result> run : runs) {
+                PgCut.Result r = run.get(60, TimeUnit.SECONDS);
+                assertEquals(Version.parse("1.0.3"), r.after());
+                upgraded += r.changed() ? 1 : 0;
+            }
+            assertEquals(1, upgraded);
+        } finally {
+            pool.shutdownNow();
+        }
         assertEquals("SCHEMA_VERSION__1_0_3", marker());
     }
 
