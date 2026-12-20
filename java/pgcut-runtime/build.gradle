@@ -4,8 +4,7 @@ plugins {
 }
 
 group = 'io.github.dimipaun'
-// The release workflow sets PGCUT_VERSION from the tag (v0.1.0 -> 0.1.0).
-version = System.getenv('PGCUT_VERSION') ?: '0.1.0-SNAPSHOT'
+version = providers.gradleProperty('VERSION_NAME').getOrElse('0.1.0-SNAPSHOT') // release.yml sets it from the v* tag
 
 tasks.withType(JavaCompile).configureEach {
     options.release = 17
@@ -37,8 +36,14 @@ javadoc {
 }
 
 mavenPublishing {
-    publishToMavenCentral(true)
-    signAllPublications()
+    publishToMavenCentral(false) // a Central release is irreversible: the owner publishes it by hand in the portal
+    // Signing when a key is supplied; a release (non-SNAPSHOT) without one fails closed instead of going out unsigned.
+    def key = providers.gradleProperty('signingInMemoryKey').orNull
+    if (key) {
+        signAllPublications()
+    } else if (!version.toString().endsWith('-SNAPSHOT')) {
+        throw new GradleException("Release version $version needs a non-empty signingInMemoryKey; refusing to build unsigned.")
+    }
     pom {
         name = 'pgcut-runtime'
         description = 'Applies pgcut schema releases to a PostgreSQL database at application startup.'
