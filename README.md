@@ -10,7 +10,7 @@ several releases behind — to the version it was built for, in one transaction.
 
 > **Status: early.** The on-disk format is specified in [FORMAT.md](FORMAT.md) and is
 > extracted from a tool already used in production, with hundreds of releases behind it.
-> The CLI cuts and checks releases; the Java and Go runtimes apply them.
+> The CLI cuts and checks releases; the Java, Go and Node runtimes apply them.
 
 ## Try it
 
@@ -93,6 +93,17 @@ res, err := pgcut.Apply(ctx, db, schema) // db is your *sql.DB
 `go get github.com/dimipaun/pgcut`. `Apply` works as the Java runtime does, on one connection of the pool, and logs
 through `log/slog`. `os.DirFS("db")` reads the schema from disk instead. With pgxpool, pass `stdlib.OpenDBFromPool(pool)`.
 
+## Applying releases from Node
+
+```ts
+import { apply } from "pgcut";
+
+const { before, after } = await apply(client, new URL("../db", import.meta.url)); // client is a connected pg Client
+```
+
+`npm install pgcut pg`. `apply` takes one connection with no transaction open: a `Client`, or a client checked out of a
+`Pool`, not the `Pool` itself. See [node/README.md](node/README.md).
+
 ## Applying releases from anything else
 
 Run `pgcut upgrade -db myapp` from a deploy step or the container's entrypoint. It follows the same rules and takes
@@ -118,6 +129,7 @@ the same lock as the runtimes, and unlike the commands that cut releases it does
 | `pgcut` CLI | Go | cut releases, generate, try and apply diffs, validate the history, collapse old releases, scratch databases for code generators |
 | `pgcut-runtime` | Java (`io.github.dimipaun`) | applies pending releases when your application starts |
 | `pgcut` package | Go (`github.com/dimipaun/pgcut`) | the same, for Go applications |
+| `pgcut` package | TypeScript (npm `pgcut`) | the same, for Node applications using `pg` |
 
 Runtimes for other languages only need to implement [FORMAT.md](FORMAT.md) and pass
 the shared conformance fixtures.

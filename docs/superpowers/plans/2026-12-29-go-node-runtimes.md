@@ -117,7 +117,7 @@ export function apply(client: Client, dir: string | URL, options?: Options): Pro
 - Modify: `.github/workflows/release.yml`, `RELEASING.md`
 
 - [ ] **Step 1:** Read npm's trusted publishing documentation: required npm version, workflow permissions, and whether the package must exist first.
-- [ ] **Step 2:** Add an `npm` job with `needs: publish`, `environment: release` and `id-token: write`. It sets the version from the tag, builds, tests and publishes `node/`. Pin actions by commit, use no cache, and store no token.
-- [ ] **Step 3:** RELEASING.md: the owner's one-time npm steps, and that npm publishes at once with no staging.
+- [ ] **Step 2:** Add an `npm` job with `environment: release` and `id-token: write`. It sets the version from the tag, builds, tests and stages `node/` with `npm stage publish`. Pin actions by commit, use no cache, and store no token.
+- [ ] **Step 3:** RELEASING.md: the owner's one-time npm steps, and approving the staged version.
 - [ ] **Step 4:** Check the workflow with `actionlint` and `npm publish --dry-run`. Expected: no errors.
 - [ ] **Step 5:** Commit, push, open PR 2.
