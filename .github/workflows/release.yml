@@ -1,7 +1,7 @@
 name: release
 
 # Push a tag vMAJOR.MINOR.PATCH on main. The Go module is released by the tag itself; this stages
-# pgcut-runtime on Maven Central and creates the GitHub release with the CLI binaries. Same setup as dimipaun/besh: see RELEASING.md.
+# pgcut-runtime on Maven Central and pgcut on npm, and creates the GitHub release with the CLI binaries. Same setup as dimipaun/besh: see RELEASING.md.
 on:
   push:
     tags: ['v*']
@@ -48,6 +48,38 @@ jobs:
         run: |
           [ -n "$ORG_GRADLE_PROJECT_signingInMemoryKey" ] || { echo "::error::SIGNING_IN_MEMORY_KEY secret is empty"; exit 1; }
           ./gradlew publishToMavenCentral --no-configuration-cache
+
+  # Stages the npm package; like the Maven Central upload, it is public only once the owner approves it.
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing: no token is stored
+    defaults:
+      run:
+        working-directory: node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag guard
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::tagged commit is not on main"; exit 1; }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false # a poisoned cache must not reach a release
+      - run: npm install -g npm@11.21.3 # staged publishing needs 11.15 or newer
+      - run: npm ci
+      - run: npm test # DB tests skip here, CI ran them
+      - run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version
+      - run: npm run build
+      - run: npm stage publish
 
   release:
     needs: publish
