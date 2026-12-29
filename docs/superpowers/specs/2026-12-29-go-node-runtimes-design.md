@@ -80,7 +80,8 @@ chain, failing segment. Concurrent starts and API-specific behaviour stay as tes
   tag's version. It should use npm trusted publishing, so no token is stored.
 - Owner, once: claim the npm name with a first manual publish and set up the trusted publisher. Confirm the
   exact steps against npm's documentation while implementing; RELEASING.md records them.
-- npm publishes immediately, unlike Maven Central's staged upload, so the job runs after the Java one succeeds.
+- Changed while implementing: npm now has staged publishing, so the job stages the version and the owner approves
+  it with 2FA, as with Maven Central. It therefore does not wait for the Java job.
 
 ## Delivery
 
