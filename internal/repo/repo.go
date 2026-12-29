@@ -2,7 +2,9 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,12 +30,22 @@ var (
 type Full struct {
 	Version version.Version
 	Path    string
+	file
 }
 
 type Diff struct {
 	From, To version.Version
 	Path     string
+	file
 }
+
+// file reads a schema file from wherever the repo was loaded, which need not be the disk Path is on.
+type file struct {
+	fsys fs.FS
+	name string
+}
+
+func (f file) Read() ([]byte, error) { return fs.ReadFile(f.fsys, f.name) }
 
 type Repo struct {
 	Dir      string
@@ -64,9 +76,15 @@ func (r *Repo) Released() (Full, bool) {
 
 // Load reads the directory layout. It fails only on what makes the directory unreadable;
 // Check reports everything else.
-func Load(dir string) (*Repo, error) {
+func Load(dir string) (*Repo, error) { return load(os.DirFS(dir), dir) }
+
+// LoadFS is Load for a directory that may not be on disk, such as an embed.FS. Only Read works on its
+// files: the methods that check or edit the directory need Load.
+func LoadFS(fsys fs.FS) (*Repo, error) { return load(fsys, ".") }
+
+func load(fsys fs.FS, dir string) (*Repo, error) {
 	r := &Repo{Dir: dir}
-	body, err := os.ReadFile(r.SchemaPath())
+	body, err := fs.ReadFile(fsys, SchemaFile)
 	if err != nil {
 		return nil, err
 	}
@@ -76,16 +94,16 @@ func Load(dir string) (*Repo, error) {
 	}
 	r.Declared = version.MustParse(string(ms[0][1]))
 
-	if err := eachFile(filepath.Join(dir, FullDir), func(name, path string) {
+	if err := eachFile(fsys, FullDir, func(name string, f file) {
 		if m := fullName.FindStringSubmatch(name); m != nil {
-			r.Fulls = append(r.Fulls, Full{version.MustParse(m[1]), path})
+			r.Fulls = append(r.Fulls, Full{version.MustParse(m[1]), filepath.Join(dir, f.name), f})
 		}
 	}); err != nil {
 		return nil, err
 	}
-	if err := eachFile(filepath.Join(dir, DiffDir), func(name, path string) {
+	if err := eachFile(fsys, DiffDir, func(name string, f file) {
 		if m := diffName.FindStringSubmatch(name); m != nil {
-			r.Diffs = append(r.Diffs, Diff{version.MustParse(m[1]), version.MustParse(m[3]), path})
+			r.Diffs = append(r.Diffs, Diff{version.MustParse(m[1]), version.MustParse(m[3]), filepath.Join(dir, f.name), f})
 		}
 	}); err != nil {
 		return nil, err
@@ -100,9 +118,9 @@ func Load(dir string) (*Repo, error) {
 	return r, nil
 }
 
-func eachFile(dir string, fn func(name, path string)) error {
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
+func eachFile(fsys fs.FS, dir string, fn func(name string, f file)) error {
+	entries, err := fs.ReadDir(fsys, dir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -110,7 +128,7 @@ func eachFile(dir string, fn func(name, path string)) error {
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
-			fn(e.Name(), filepath.Join(dir, e.Name()))
+			fn(e.Name(), file{fsys, dir + "/" + e.Name()})
 		}
 	}
 	return nil

@@ -2,7 +2,7 @@
 
 This is the contract between the `pgcut` CLI, which writes the files, and every
 runtime library, which applies them. A runtime is correct when it follows this
-document and passes the fixtures in `testdata/` (to come).
+document and passes the fixtures in `testdata/split` and `testdata/runtime/cases`.
 
 Key words MUST, MUST NOT and SHOULD are used as in RFC 2119.
 

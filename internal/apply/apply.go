@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -95,7 +94,7 @@ func upgradeLocked(ctx context.Context, conn *sql.Conn, r *repo.Repo, logf Logf)
 		v, sqlText := version.Init, `CREATE TABLE "`+version.Init.MarkerTable()+`" (id int);`
 		for i := len(r.Fulls) - 1; i >= 0; i-- {
 			if r.Fulls[i].Version.Compare(required) <= 0 {
-				body, err := os.ReadFile(r.Fulls[i].Path)
+				body, err := r.Fulls[i].Read()
 				if err != nil {
 					return Result{}, err
 				}
@@ -131,7 +130,7 @@ func upgradeLocked(ctx context.Context, conn *sql.Conn, r *repo.Repo, logf Logf)
 	}
 	parts := make([]repo.Sections, len(chain))
 	for i, d := range chain {
-		body, err := os.ReadFile(d.Path)
+		body, err := d.Read()
 		if err != nil {
 			return Result{}, err
 		}
