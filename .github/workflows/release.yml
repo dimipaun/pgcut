@@ -75,7 +75,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false # a poisoned cache must not reach a release
       - run: npm install -g npm@11.21.3 # staged publishing needs 11.15 or newer
-      - run: npm ci
+      - run: npm ci --ignore-scripts # nothing else gets to use this job's id-token
       - run: npm test # DB tests skip here, CI ran them
       - run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version
       - run: npm run build
