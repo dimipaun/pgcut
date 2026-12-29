@@ -1,13 +1,14 @@
-import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { load, readChain, type Repo, type Step } from "./repo.ts";
+import { load, readChain, readText, type Repo, type Step } from "./repo.ts";
 import { split } from "./splitter.ts";
 import { compare, format, INIT, MARKER_PREFIX, markerTable, parse, type Version } from "./version.ts";
 
 /** One connection to the database: a connected `Client` of `pg`, or a client checked out of its `Pool`. */
 export interface Client {
-  query(text: string, values?: unknown[]): Promise<{ rows: any[] }>;
+  query(config: { text: string; values?: unknown[]; query_timeout?: number }): Promise<{ rows: any[] }>;
+  on?(event: "error", listener: (error: Error) => void): unknown;
+  off?(event: "error", listener: (error: Error) => void): unknown;
 }
 
 export interface Options {
@@ -23,6 +24,16 @@ export interface Result {
 }
 
 type Log = (message: string) => void;
+
+interface Connection {
+  query(text: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+
+/**
+ * The longest timer Node has, about 24 days, and so no timeout: pg reads 0 as "use the client's". A client-side
+ * timeout gives up on a query that the server is still running, and then the rollback and unlock are lost.
+ */
+const NO_TIMEOUT = 2 ** 31 - 1;
 
 /** The advisory lock every pgcut runtime and the CLI take, so they exclude each other. */
 const LOCK_KEY = 423746393673;
@@ -43,12 +54,23 @@ export async function apply(client: Client, dir: string | URL, options: Options 
   }
   const log = options.log ?? (() => {});
   const repo = await load(dir instanceof URL ? fileURLToPath(dir) : dir);
-  await lock(client, log);
+  const connection: Connection = {
+    query: (text, values) => client.query({ text, values, query_timeout: NO_TIMEOUT }),
+  };
+  // A lost connection also rejects the running query, which is how it reaches the caller. Without a listener
+  // the event would end the process first.
+  const ignore = () => {};
+  client.on?.("error", ignore);
   try {
-    return await applyLocked(client, repo, log);
+    await lock(connection, log);
+    try {
+      return await applyLocked(connection, repo, log);
+    } finally {
+      // If this fails the connection is gone, and the lock with it; let the first error through.
+      await connection.query("SELECT pg_advisory_unlock($1)", [LOCK_KEY]).catch(() => {});
+    }
   } finally {
-    // If this fails the connection is gone, and the lock with it; let the first error through.
-    await client.query("SELECT pg_advisory_unlock($1)", [LOCK_KEY]).catch(() => {});
+    client.off?.("error", ignore);
   }
 }
 
@@ -56,16 +78,16 @@ export async function apply(client: Client, dir: string | URL, options: Options 
  * Polls instead of blocking in pg_advisory_lock: a blocked call is an open transaction, and the holder's
  * CREATE INDEX CONCURRENTLY waits for every open transaction to end, so the two would deadlock.
  */
-async function lock(client: Client, log: Log): Promise<void> {
+async function lock(client: Connection, log: Log): Promise<void> {
   for (let ms = 50; ; ms = Math.min(ms * 2, 1000)) {
-    const { rows } = await client.query("SELECT pg_try_advisory_lock($1) AS ok", [LOCK_KEY]);
-    if (rows[0].ok) return;
+    const { rows } = await client.query("SELECT pg_try_advisory_lock($1)::text AS ok", [LOCK_KEY]);
+    if (rows[0].ok === "true") return; // text, because an application can replace pg's boolean parser
     if (ms === 50) log("waiting for another process to finish its schema upgrade");
     await sleep(ms);
   }
 }
 
-async function applyLocked(client: Client, repo: Repo, log: Log): Promise<Result> {
+async function applyLocked(client: Connection, repo: Repo, log: Log): Promise<Result> {
   const { required, fulls } = repo;
   await runPendingAfterCommit(client, log);
 
@@ -79,7 +101,7 @@ async function applyLocked(client: Client, repo: Repo, log: Log): Promise<Result
     current = full?.version ?? INIT;
     // Check the rest of the way first: a snapshot loaded without its diffs would leave the database stuck.
     await readChain(repo, current, required);
-    const sql = full ? await readFile(full.path, "utf8") : `CREATE TABLE "${markerTable(INIT)}" (id int);`;
+    const sql = full ? await readText(full.path) : `CREATE TABLE "${markerTable(INIT)}" (id int);`;
     log(`empty database: loading the ${format(current)} schema`);
     await inTransaction(client, () => client.query(sql));
   }
@@ -110,7 +132,7 @@ async function applyLocked(client: Client, repo: Repo, log: Log): Promise<Result
     await inTransaction(client, async () => {
       for (const s of segment) {
         log(`applying ${s.name}`);
-        await client.query(s.main);
+        await client.query(s.main).catch(failed(s.name));
       }
       if (hasAfterCommit) await recordPending(client, step);
     });
@@ -121,7 +143,12 @@ async function applyLocked(client: Client, repo: Repo, log: Log): Promise<Result
   return { before, after: format(required) };
 }
 
-async function inTransaction(client: Client, work: () => Promise<unknown>): Promise<void> {
+/** Says where an error came from; the driver's own error, with its code, is the cause. */
+const failed = (where: string) => (e: Error): never => {
+  throw new Error(`${where}: ${e.message}`, { cause: e });
+};
+
+async function inTransaction(client: Connection, work: () => Promise<unknown>): Promise<void> {
   await client.query("BEGIN");
   try {
     await work();
@@ -133,7 +160,7 @@ async function inTransaction(client: Client, work: () => Promise<unknown>): Prom
 }
 
 /** Reads the version marker; null means there is none. */
-async function currentVersion(client: Client): Promise<Version | null> {
+async function currentVersion(client: Connection): Promise<Version | null> {
   const { rows } = await client.query(
     `SELECT c.relname FROM pg_class c
      WHERE c.relkind IN ('r', 'p') AND pg_table_is_visible(c.oid)
@@ -147,16 +174,16 @@ async function currentVersion(client: Client): Promise<Version | null> {
   return rows.length === 0 ? null : parse(rows[0].relname.slice(MARKER_PREFIX.length));
 }
 
-async function hasTables(client: Client): Promise<boolean> {
+async function hasTables(client: Connection): Promise<boolean> {
   const { rows } = await client.query(
     `SELECT EXISTS (SELECT 1 FROM pg_class c
      WHERE c.relkind IN ('r', 'p') AND pg_table_is_visible(c.oid)
-     AND c.relnamespace <> 'pg_catalog'::regnamespace) AS found`,
+     AND c.relnamespace <> 'pg_catalog'::regnamespace)::text AS found`,
   );
-  return rows[0].found;
+  return rows[0].found === "true";
 }
 
-async function recordPending(client: Client, step: Step): Promise<void> {
+async function recordPending(client: Connection, step: Step): Promise<void> {
   await client.query(
     `CREATE SCHEMA IF NOT EXISTS pgcut;
      CREATE TABLE IF NOT EXISTS pgcut.after_commit (diff text PRIMARY KEY, statements text NOT NULL,
@@ -170,9 +197,9 @@ async function recordPending(client: Client, step: Step): Promise<void> {
 }
 
 /** Finishes what a process that died after its commit left behind, from the stored text. */
-async function runPendingAfterCommit(client: Client, log: Log): Promise<void> {
-  const { rows } = await client.query("SELECT to_regclass('pgcut.after_commit') IS NOT NULL AS found");
-  if (!rows[0].found) return;
+async function runPendingAfterCommit(client: Connection, log: Log): Promise<void> {
+  const { rows } = await client.query("SELECT (to_regclass('pgcut.after_commit') IS NOT NULL)::text AS found");
+  if (rows[0].found !== "true") return;
   const pending = await client.query(
     "SELECT diff, statements FROM pgcut.after_commit WHERE done_at IS NULL ORDER BY recorded_at, diff",
   );
@@ -183,12 +210,12 @@ async function runPendingAfterCommit(client: Client, log: Log): Promise<void> {
 }
 
 /** Runs each statement on its own, outside a transaction, then marks the part done. */
-async function runAfterCommit(client: Client, diff: string, statements: string, log: Log): Promise<void> {
+async function runAfterCommit(client: Connection, diff: string, statements: string, log: Log): Promise<void> {
   for (const statement of split(statements)) {
     const index = CONCURRENT_INDEX.exec(statement)?.[1];
     if (index !== undefined) await dropInvalidIndex(client, index, log);
     log(`after commit of ${diff}: ${statement.split("\n", 1)[0]}`);
-    await client.query(statement);
+    await client.query(statement).catch(failed(`after commit of ${diff}`));
   }
   await client.query("UPDATE pgcut.after_commit SET done_at = now() WHERE diff = $1", [diff]);
 }
@@ -198,7 +225,7 @@ async function runAfterCommit(client: Client, diff: string, statements: string, 
  * shortcut: an unqualified name is resolved through search_path, not the table's schema; qualify the index
  * name in the diff when the table is outside search_path.
  */
-async function dropInvalidIndex(client: Client, index: string, log: Log): Promise<void> {
+async function dropInvalidIndex(client: Connection, index: string, log: Log): Promise<void> {
   const { rows } = await client.query(
     "SELECT 1 FROM pg_index WHERE indexrelid = to_regclass($1) AND NOT indisvalid",
     [index],

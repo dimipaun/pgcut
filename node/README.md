@@ -24,7 +24,10 @@ try {
 - `apply` takes one connection: a connected `Client`, or a client from `await pool.connect()`, not a `Pool`.
   It must have no transaction open, and nothing else may use it until `apply` returns.
 - Several instances can start at once: an advisory lock lets one upgrade while the others wait.
-- Each segment of the upgrade is one transaction; a failure rolls it back and rejects.
+- If `apply` rejects, do not serve requests: the transaction that failed is rolled back, but the database is not at the
+  version you need. A failed after-commit statement is retried on the next start. The error's `cause` is `pg`'s own.
+- With a pool, discard the client after a failure: `client.release(true)`.
+- A `query_timeout` set on the client is ignored during the upgrade; a `statement_timeout` still applies.
 - A database newer than the application is left alone: `after` is then higher than the version you ship.
 - Ship the schema directory with the application. Bundlers do not copy it.
 - Through PgBouncer, connect with session pooling: the lock belongs to the session.

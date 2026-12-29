@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { apply, type Client } from "../src/index.ts";
@@ -14,7 +17,7 @@ const basic = new URL("../../testdata/runtime/basic/", import.meta.url);
 const cases = new URL("../../testdata/runtime/cases/", import.meta.url);
 
 /** Returns a function that opens connections to a new, empty database. */
-async function scratch(t: TestContext): Promise<() => Promise<pg.Client>> {
+async function scratch(t: TestContext): Promise<(config?: pg.ClientConfig) => Promise<pg.Client>> {
   const name = "pgcut_test_" + randomBytes(6).toString("hex");
   const admin = new pg.Client(dsn);
   await admin.connect();
@@ -27,8 +30,8 @@ async function scratch(t: TestContext): Promise<() => Promise<pg.Client>> {
   });
   const url = new URL(dsn!);
   url.pathname = "/" + name;
-  return async () => {
-    const c = new pg.Client(url.href);
+  return async (config) => {
+    const c = new pg.Client({ connectionString: url.href, ...config });
     await c.connect();
     open.push(c);
     return c;
@@ -112,20 +115,53 @@ test("a missing schema file is named", async () => {
   await assert.rejects(apply(c, new URL("nope/", basic)), /schema\.pgsql\.sql/);
 });
 
-test("a lost connection surfaces the error that started it", async () => {
-  let lost = false;
-  const c: Client = {
-    async query(text) {
-      if (lost) throw new Error("the connection is closed");
-      if (text.includes("pg_try_advisory_lock")) return { rows: [{ ok: true }] };
-      if (text.includes("to_regclass")) return { rows: [{ found: false }] };
-      if (text.includes("relname LIKE")) return { rows: [{ relname: "SCHEMA_VERSION__1_0_0" }] };
-      if (text.includes("ALTER TABLE")) {
-        lost = true;
-        throw new Error("terminating connection");
-      }
-      return { rows: [] };
-    },
-  };
-  await assert.rejects(apply(c, basic), /terminating connection/);
+/** The basic schema, its first diff replaced by `body`. */
+function withFirstDiff(t: TestContext, body: string | Uint8Array): string {
+  const dir = mkdtempSync(join(tmpdir(), "pgcut-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  cpSync(fileURLToPath(basic), dir, { recursive: true });
+  writeFileSync(join(dir, "diff/schema-diff-1.0.0-1.0.1.pgsql.sql"), body);
+  return dir;
+}
+
+const firstDiff = read("diff/schema-diff-1.0.0-1.0.1.pgsql.sql", basic);
+
+// Without a listener, pg's "error" event would end the process instead of rejecting.
+test("a lost connection rejects with the error that started it", { skip }, async (t) => {
+  const c = await (await scratch(t))();
+  await c.query(read("full/schema-1.0.0.pgsql.sql", basic));
+  const dir = withFirstDiff(t, "SELECT pg_terminate_backend(pg_backend_pid());");
+  await assert.rejects(apply(c, dir), (e: Error) => {
+    assert.match(e.message, /^1\.0\.0 -> 1\.0\.1: terminating connection/);
+    assert.equal((e.cause as { code?: string }).code, "57P01");
+    return true;
+  });
+  assert.equal(c.listenerCount("error"), 0);
+});
+
+test("a client's query_timeout does not abandon a slow diff", { skip }, async (t) => {
+  const open = await scratch(t);
+  const c = await open({ query_timeout: 200 });
+  await c.query(read("full/schema-1.0.0.pgsql.sql", basic));
+  const dir = withFirstDiff(t, firstDiff + "SELECT pg_sleep(0.6);");
+  assert.deepEqual(await apply(c, dir), { before: "1.0.0", after: "1.0.3" });
+});
+
+test("waits for the lock whatever the client's type parsers return", { skip }, async (t) => {
+  const open = await scratch(t);
+  const holder = await open();
+  await holder.query("SELECT pg_advisory_lock(423746393673)");
+  const c = await open({ types: { getTypeParser: () => (v: unknown) => v } as pg.CustomTypesConfig });
+  const run = apply(c, basic);
+  assert.equal(await Promise.race([run.catch(() => "failed"), sleep(300, "waiting")]), "waiting");
+  await holder.query("SELECT pg_advisory_unlock(423746393673)");
+  assert.deepEqual(await run, { before: null, after: "1.0.3" });
+});
+
+test("rejects a schema file that is not UTF-8", { skip }, async (t) => {
+  const c = await (await scratch(t))();
+  await c.query(read("full/schema-1.0.0.pgsql.sql", basic));
+  const dir = withFirstDiff(t, Buffer.from(firstDiff + "-- caf\u00e9\n", "latin1"));
+  await assert.rejects(apply(c, dir), /schema-diff-1\.0\.0-1\.0\.1\.pgsql\.sql: not valid UTF-8/);
+  assert.equal(await marker(c), "SCHEMA_VERSION__1_0_0");
 });
