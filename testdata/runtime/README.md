@@ -12,6 +12,6 @@ new, empty database:
 
 - `before`, `after`: the versions the runtime reports. No `before` means it reports an empty database.
 - `error`: the upgrade must fail with a message containing this text. `before` and `after` are then absent.
-- `marker`: the version the database holds afterwards, checked after a failure too.
+- `marker`: the version the database holds afterwards, checked after a failure too. No `marker` means it holds none.
 
 `crlf/schema` has CRLF line endings on purpose; `.gitattributes` keeps them.

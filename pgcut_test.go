@@ -1,9 +1,12 @@
 package pgcut_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"embed"
 	"io/fs"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -16,7 +19,8 @@ import (
 //go:embed testdata/runtime/basic
 var files embed.FS
 
-func TestApplyFromEmbeddedFiles(t *testing.T) {
+func scratch(t *testing.T) *sql.DB {
+	t.Helper()
 	dsn, ok := os.LookupEnv("PGCUT_TEST_DSN")
 	if !ok {
 		t.Skip("PGCUT_TEST_DSN is not set")
@@ -29,10 +33,13 @@ func TestApplyFromEmbeddedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer drop()
 	db := srv.Open(name)
-	defer db.Close()
+	t.Cleanup(func() { db.Close(); drop() })
+	return db
+}
 
+func TestApplyFromEmbeddedFiles(t *testing.T) {
+	db := scratch(t)
 	schema, err := fs.Sub(files, "testdata/runtime/basic")
 	if err != nil {
 		t.Fatal(err)
@@ -50,5 +57,20 @@ func TestApplyNamesTheMissingSchemaFile(t *testing.T) {
 	_, err := pgcut.Apply(context.Background(), nil, fstest.MapFS{})
 	if err == nil || !strings.Contains(err.Error(), "schema.pgsql.sql") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestApplyLogsAnErrorForANewerDatabase(t *testing.T) {
+	db := scratch(t)
+	if _, err := db.Exec(`CREATE TABLE "SCHEMA_VERSION__2_0_0" (id int)`); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(old)
+	res, err := pgcut.Apply(context.Background(), db, os.DirFS("testdata/runtime/basic"))
+	if err != nil || res.After != "2.0.0" || !strings.Contains(out.String(), "level=ERROR") {
+		t.Fatalf("got %+v, %v, log:\n%s", res, err, out.String())
 	}
 }

@@ -76,7 +76,16 @@ func (r *Repo) Released() (Full, bool) {
 
 // Load reads the directory layout. It fails only on what makes the directory unreadable;
 // Check reports everything else.
-func Load(dir string) (*Repo, error) { return load(os.DirFS(dir), dir) }
+func Load(dir string) (*Repo, error) {
+	if dir == "" {
+		dir = "." // os.DirFS rejects ""
+	}
+	r, err := load(os.DirFS(dir), dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	return r, nil
+}
 
 // LoadFS is Load for a directory that may not be on disk, such as an embed.FS. Only Read works on its
 // files: the methods that check or edit the directory need Load.

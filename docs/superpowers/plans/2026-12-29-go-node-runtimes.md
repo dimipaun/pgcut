@@ -56,7 +56,7 @@
 - [ ] **Step 3:** Java: do the same with a `@ParameterizedTest` named `cases`. Keep concurrent starts, the classpath test, and auto-commit being restored after success and failure.
 - [ ] **Step 4:** Change "(to come)" in FORMAT.md to name `testdata/split` and `testdata/runtime/cases`.
 - [ ] **Step 5:** Run `go test ./...` and `./gradlew build` with a database. Expected: all eight cases pass in both, none skipped.
-- [ ] **Step 6:** Mutation check: make Go's `inTx` commit on error; `rollback` must fail. Revert.
+- [ ] **Step 6:** Mutation check: make Go commit after each diff; `rollback` must fail. Revert. (Committing on error proves nothing: PostgreSQL rolls a failed transaction back.)
 - [ ] **Step 7:** Commit.
 
 ### Task 2: Public Go package

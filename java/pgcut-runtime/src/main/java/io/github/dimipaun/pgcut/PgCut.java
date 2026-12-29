@@ -163,6 +163,8 @@ public final class PgCut {
             }
             Entry<Version, Path> full = repo.fulls.floorEntry(required);
             current = full == null ? Version.INIT : full.getKey();
+            // Check the rest of the way first: a snapshot loaded without its diffs would leave the database stuck.
+            readSections(repo.chain(current, required));
             log.log(Level.INFO, "empty database: loading the {0} schema", current);
             String sql = full == null ? "CREATE TABLE \"" + Version.INIT.markerTable() + "\" (id int);"
                     : Repo.read(full.getValue());
@@ -186,10 +188,7 @@ public final class PgCut {
 
         // Read and check everything before changing anything.
         List<Repo.Diff> chain = repo.chain(current, required);
-        List<Repo.Sections> sections = new ArrayList<>();
-        for (Repo.Diff d : chain) {
-            sections.add(Repo.sections(Repo.read(d.path()), d.path()));
-        }
+        List<Repo.Sections> sections = readSections(chain);
 
         log.log(Level.INFO, "upgrading the schema from {0} to {1} ({2} diffs)", current, required, chain.size());
         int start = 0;
@@ -217,6 +216,14 @@ public final class PgCut {
         }
         log.log(Level.INFO, "schema is at {0}", required);
         return new Result(before, required);
+    }
+
+    private static List<Repo.Sections> readSections(List<Repo.Diff> chain) throws IOException {
+        List<Repo.Sections> sections = new ArrayList<>();
+        for (Repo.Diff d : chain) {
+            sections.add(Repo.sections(Repo.read(d.path()), d.path()));
+        }
+        return sections;
     }
 
     private interface SqlWork {

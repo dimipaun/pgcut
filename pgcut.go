@@ -39,6 +39,10 @@ func Apply(ctx context.Context, db *sql.DB, schema fs.FS) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("pgcut: %w", err)
 	}
+	if res.After.Compare(r.Declared) > 0 {
+		slog.ErrorContext(ctx, "pgcut: the database schema is newer than this application requires",
+			"database", res.After.String(), "required", r.Declared.String())
+	}
 	out := Result{After: res.After.String()}
 	if res.Before != nil {
 		out.Before = res.Before.String()

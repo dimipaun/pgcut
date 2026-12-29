@@ -105,7 +105,8 @@ class PgCutTest {
             assertEquals(want.getProperty("after"), r.after().toString());
         }
         assertTrue(conn.getAutoCommit());
-        assertEquals(Version.parse(want.getProperty("marker")).markerTable(), marker());
+        String marker = want.getProperty("marker");
+        assertEquals(marker == null ? null : Version.parse(marker).markerTable(), marker());
         if (Files.exists(dir.resolve("check.sql"))) {
             assertEquals("t", query(Files.readString(dir.resolve("check.sql"))));
         }

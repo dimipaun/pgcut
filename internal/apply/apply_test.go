@@ -117,8 +117,12 @@ func TestCases(t *testing.T) {
 					t.Errorf("got %q -> %q, want %q -> %q", before, res.After, want["before"], want["after"])
 				}
 			}
-			if got := marker(t, db); got != version.MustParse(want["marker"]).MarkerTable() {
-				t.Errorf("marker %s, want %s", got, want["marker"])
+			wantMarker := ""
+			if v := want["marker"]; v != "" {
+				wantMarker = version.MustParse(v).MarkerTable()
+			}
+			if got := marker(t, db); got != wantMarker {
+				t.Errorf("marker %q, want %q", got, wantMarker)
 			}
 			check, err := os.ReadFile(filepath.Join(dir, "check.sql"))
 			if os.IsNotExist(err) {

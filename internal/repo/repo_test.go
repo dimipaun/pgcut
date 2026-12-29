@@ -91,6 +91,20 @@ func TestCheckFindsProblems(t *testing.T) {
 	}
 }
 
+func TestLoadNamesTheDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wrong")
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestLoadTakesAnEmptyDirAsTheCurrentOne(t *testing.T) {
+	t.Chdir(fixture(t))
+	if _, err := Load(""); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestSplitAfterCommit(t *testing.T) {
 	s, err := SplitAfterCommit("a;\n" + AfterCommitMarker + "\nb;\n")
 	if err != nil || s.Main != "a;\n" || s.AfterCommit != "b;\n" {

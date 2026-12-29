@@ -8,6 +8,7 @@ CREATE TABLE orders (
 
 CREATE INDEX idx_orders_created ON orders (created_at);
 
+-- The stored text has one more index than the diff file: a runtime must run the stored text.
 -- As if the process died while the concurrent build ran: the index is INVALID and the part is pending.
 UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'idx_orders_created'::regclass;
 CREATE SCHEMA pgcut;
@@ -18,4 +19,5 @@ CREATE TABLE pgcut.after_commit (
     done_at timestamptz
 );
 INSERT INTO pgcut.after_commit (diff, statements) VALUES ('1.0.1 -> 1.0.2',
-    'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_created ON orders (created_at);');
+    'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_created ON orders (created_at);
+     CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_only_in_stored_text ON orders (note);');
