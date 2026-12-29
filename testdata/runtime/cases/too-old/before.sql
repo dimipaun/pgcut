@@ -1,0 +1,1 @@
+CREATE TABLE "SCHEMA_VERSION__0_9_0" (id int);

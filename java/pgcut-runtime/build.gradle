@@ -26,6 +26,7 @@ test {
     useJUnitPlatform()
     // Shared fixtures live at the repository root.
     systemProperty 'pgcut.testdata', file('../../testdata').absolutePath
+    inputs.dir('../../testdata') // so that a changed fixture reruns the tests
     environment 'PGCUT_TEST_JDBC_URL', System.getenv('PGCUT_TEST_JDBC_URL') ?: ''
     testLogging { events 'failed', 'skipped'; exceptionFormat 'full' }
 }

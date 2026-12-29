@@ -10,7 +10,7 @@ several releases behind — to the version it was built for, in one transaction.
 
 > **Status: early.** The on-disk format is specified in [FORMAT.md](FORMAT.md) and is
 > extracted from a tool already used in production, with hundreds of releases behind it.
-> The Go CLI has `info`, `create-diff` and `validate`; the Java runtime applies releases.
+> The CLI cuts and checks releases; the Java and Go runtimes apply them.
 
 ## Try it
 
@@ -77,6 +77,27 @@ try (Connection conn = dataSource.getConnection()) {
 database, or upgrades an older one, and returns what it did. The library has no
 dependencies beyond `java.sql`, targets Java 17 and logs through `System.Logger`.
 
+## Applying releases from Go
+
+```go
+//go:embed db
+var files embed.FS
+
+schema, err := fs.Sub(files, "db") // db/schema.pgsql.sql, full/, diff/
+if err != nil {
+	return err
+}
+res, err := pgcut.Apply(ctx, db, schema) // db is your *sql.DB
+```
+
+`go get github.com/dimipaun/pgcut`. `Apply` works as the Java runtime does, on one connection of the pool, and logs
+through `log/slog`. `os.DirFS("db")` reads the schema from disk instead. With pgxpool, pass `stdlib.OpenDBFromPool(pool)`.
+
+## Applying releases from anything else
+
+Run `pgcut upgrade -db myapp` from a deploy step or the container's entrypoint. It follows the same rules and takes
+the same lock as the runtimes, and unlike the commands that cut releases it does not need `psql`.
+
 ## Why
 
 - **The schema file is the source of truth.** No hand-written migration chain to
@@ -96,6 +117,7 @@ dependencies beyond `java.sql`, targets Java 17 and logs through `System.Logger`
 | --- | --- | --- |
 | `pgcut` CLI | Go | cut releases, generate, try and apply diffs, validate the history, collapse old releases, scratch databases for code generators |
 | `pgcut-runtime` | Java (`io.github.dimipaun`) | applies pending releases when your application starts |
+| `pgcut` package | Go (`github.com/dimipaun/pgcut`) | the same, for Go applications |
 
 Runtimes for other languages only need to implement [FORMAT.md](FORMAT.md) and pass
 the shared conformance fixtures.

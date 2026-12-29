@@ -2,7 +2,7 @@
 
 This is the contract between the `pgcut` CLI, which writes the files, and every
 runtime library, which applies them. A runtime is correct when it follows this
-document and passes the fixtures in `testdata/` (to come).
+document and passes the fixtures in `testdata/split` and `testdata/runtime/cases`.
 
 Key words MUST, MUST NOT and SHOULD are used as in RFC 2119.
 
@@ -74,7 +74,8 @@ A runtime, given the required version `R` (read from `schema.pgsql.sql`):
 3. If the database has no tables at all:
    - if `full/schema-R` exists, applies it, and is done;
    - otherwise applies the newest full snapshot lower than `R` (or the init schema,
-     `0.0.0`, if there is none) and continues from its version.
+     `0.0.0`, if there is none) and continues from its version. It checks the diff chain
+     from there to `R` before it applies the snapshot.
 4. If `C == R`: done. If `C > R`: the database is from a newer release; the runtime
    SHOULD log an error and MUST NOT change anything.
 5. If `C` is below the minimum supported version: error.

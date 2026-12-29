@@ -1,0 +1,2 @@
+testdata/runtime/cases/crlf/schema/** -text
+testdata/split/** -text

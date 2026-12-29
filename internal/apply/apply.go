@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -95,13 +94,17 @@ func upgradeLocked(ctx context.Context, conn *sql.Conn, r *repo.Repo, logf Logf)
 		v, sqlText := version.Init, `CREATE TABLE "`+version.Init.MarkerTable()+`" (id int);`
 		for i := len(r.Fulls) - 1; i >= 0; i-- {
 			if r.Fulls[i].Version.Compare(required) <= 0 {
-				body, err := os.ReadFile(r.Fulls[i].Path)
+				body, err := r.Fulls[i].Read()
 				if err != nil {
 					return Result{}, err
 				}
 				v, sqlText = r.Fulls[i].Version, string(body)
 				break
 			}
+		}
+		// Check the rest of the way first: a snapshot loaded without its diffs would leave the database stuck.
+		if _, _, err := readChain(r, v, required); err != nil {
+			return Result{}, err
 		}
 		logf("empty database: loading the %s schema", v)
 		if err := inTx(ctx, conn, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, sqlText); return err }); err != nil {
@@ -125,19 +128,9 @@ func upgradeLocked(ctx context.Context, conn *sql.Conn, r *repo.Repo, logf Logf)
 	}
 
 	// Read and check everything before changing anything.
-	chain, err := Chain(r, *current, required)
+	chain, parts, err := readChain(r, *current, required)
 	if err != nil {
 		return Result{}, err
-	}
-	parts := make([]repo.Sections, len(chain))
-	for i, d := range chain {
-		body, err := os.ReadFile(d.Path)
-		if err != nil {
-			return Result{}, err
-		}
-		if parts[i], err = repo.SplitAfterCommit(string(body)); err != nil {
-			return Result{}, fmt.Errorf("%s: %w", d.Path, err)
-		}
 	}
 
 	logf("upgrading the schema from %s to %s (%d diffs)", *current, required, len(chain))
@@ -176,6 +169,25 @@ func upgradeLocked(ctx context.Context, conn *sql.Conn, r *repo.Repo, logf Logf)
 }
 
 func name(d repo.Diff) string { return d.From.String() + " -> " + d.To.String() }
+
+// readChain reads and checks every diff that takes from to exactly to.
+func readChain(r *repo.Repo, from, to version.Version) ([]repo.Diff, []repo.Sections, error) {
+	chain, err := Chain(r, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	parts := make([]repo.Sections, len(chain))
+	for i, d := range chain {
+		body, err := d.Read()
+		if err != nil {
+			return nil, nil, err
+		}
+		if parts[i], err = repo.SplitAfterCommit(string(body)); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", d.Path, err)
+		}
+	}
+	return chain, parts, nil
+}
 
 // Chain returns the diffs that take from to exactly to (FORMAT.md, section 4).
 func Chain(r *repo.Repo, from, to version.Version) ([]repo.Diff, error) {
